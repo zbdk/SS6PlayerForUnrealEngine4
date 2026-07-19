@@ -1,7 +1,7 @@
 ---
 name: include-error-fix
 description: >
-  build.batのビルドログからC++のインクルード不足エラーを検出し、
+  build.bat/build.shのビルドログからC++のインクルード不足エラーを検出し、
   #include追加と前方宣言の追加のみでビルドエラーを修正するスキル。
   「ビルドエラー修正」「インクルードエラー」「前方宣言」「C++コンパイルエラー」
   「undeclared identifier」「undefined class」「incomplete type」といったキーワードに反応する。
@@ -13,16 +13,29 @@ C++ビルドログからインクルード不足・前方宣言不足による�
 
 ## 前提条件
 
-- ワークスペースルートに `files/build.bat` が存在する
-- ビルド結果は `files/build.bat` を実行することで得られる
+- ワークスペースルートに `files/build.bat`（Windows）または `files/build.sh`（Mac）が存在する
+- ビルド結果はビルドスクリプトを実行することで得られる
 - 対象はUnreal Engine C++プロジェクト
+
+## プラットフォーム判定
+
+実行環境のOSに応じてビルドスクリプトとエラーパターンを切り替える:
+
+- **Windows**: `files/build.bat` を使用、MSVCエラー形式（`error C####`）
+- **Mac**: `files/build.sh` を使用、Clangエラー形式（`error:` メッセージ）
 
 ## 手順
 
 ### 1. ビルドの実行
 
+**Windows:**
 ```powershell
 cmd /c "files\build.bat"
+```
+
+**Mac:**
+```bash
+bash files/build.sh
 ```
 
 - ビルドが成功した場合（Exit Code: 0）は作業完了
@@ -36,28 +49,46 @@ cmd /c "files\build.bat"
 
 `files/out.log` からgrepでエラー行のみを抜き出す:
 
+**Windows (MSVC):**
 ```
 grep_search で ": error C" または ": fatal error" パターンで files/out.log を検索
 ```
 
 または PowerShell で:
-
 ```powershell
 Select-String -Path "files\out.log" -Pattern ": error C|: fatal error" | Select-Object -First 30
+```
+
+**Mac (Clang):**
+```
+grep_search で ": error:" または ": fatal error:" パターンで files/out.log を検索
+```
+
+またはシェルで:
+```bash
+grep -n ": error:\|: fatal error:" files/out.log | head -30
 ```
 
 #### b. エラーの文脈確認
 
 各エラーの原因を正確に把握するために、`files/out.log` のエラー行の前後10行程度を確認する:
 
+**Windows:**
 ```powershell
 # エラー行番号が分かった場合、前後10行を抽出
 Get-Content "files\out.log" | Select-Object -Skip ($lineNum - 10) -First 20
 ```
 
+**Mac:**
+```bash
+sed -n "$((lineNum-10)),$((lineNum+10))p" files/out.log
+```
+
 または `read_file` で `files/out.log` の該当行付近を `offset` と `limit` を指定して読む。
 
 #### c. 対象エラーパターン
+
+**Windows (MSVC):**
 
 - `error C2079` — 未定義のクラスの使用
 - `error C2061` — 未定義の識別子（型名）
@@ -73,6 +104,20 @@ Get-Content "files\out.log" | Select-Object -Skip ($lineNum - 10) -First 20
 - `error C2923` — 有効なテンプレート型引数でない
 - `error C1083` — ファイルを開けない（インクルードファイル）
 - `fatal error C1189` — #error ディレクティブ
+
+**Mac (Clang):**
+
+- `unknown type name` — 未定義の型名
+- `use of undeclared identifier` — 未宣言の識別子
+- `no member named` — メンバーが見つからない
+- `incomplete type` — 不完全型の使用
+- `no type named` — 名前空間/クラス内に型がない
+- `must use 'class' tag to refer to type` — 前方宣言なしのクラス参照
+- `variable has incomplete type` — 不完全型の変数宣言
+- `base class has incomplete type` — 基底クラスが不完全型
+- `'XXXX' file not found` — インクルードファイルが見つからない
+- `no matching function for call to` — 関数が見つからない（ヘッダー不足の場合）
+- `cannot initialize` — 型の初期化失敗（定義不足の場合）
 
 ### 3. エラーの分類と根本原因の特定
 
@@ -123,8 +168,14 @@ struct FSsPlayerWidget;
 
 修正後、再度ビルドを実行して `files/out.log` を確認する:
 
+**Windows:**
 ```powershell
 cmd /c "files\build.bat"
+```
+
+**Mac:**
+```bash
+bash files/build.sh
 ```
 
 - ビルドが通ったら完了
@@ -141,6 +192,7 @@ cmd /c "files\build.bat"
 - クラスの定義変更、メンバの追加・削除は禁止
 - Build.csやTarget.csの変更は禁止
 - 修正対象外のエラー（リンクエラー、ロジックエラー等）が検出された場合はユーザーに報告する
+- **Mac固有の注意**: Clangの `-Werror` によって警告がエラーに昇格される場合がある（例: `-Wunreachable-code`, `-Wunreachable-code-return`, `-Wunreachable-code-break`）。これらはインクルード不足ではないため修正対象外とし、ユーザーに報告する
 
 ## UEプロジェクト固有の知識
 
